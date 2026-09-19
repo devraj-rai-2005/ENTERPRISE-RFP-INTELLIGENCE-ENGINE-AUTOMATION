@@ -1,0 +1,433 @@
+{
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "f19ddc75-6964-421a-b9c8-8c4b468ea94d",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -32,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "client_id",
+              "value": "client_austin_gov",
+              "type": "string",
+              "id": "a1ec2f02-e3b0-4872-9a90-9efb0b31ec34"
+            },
+            {
+              "name": "client_name",
+              "value": "City of Austin Digital Services",
+              "type": "string",
+              "id": "1748ae83-7349-406f-bfac-d2b840d47207"
+            },
+            {
+              "name": "slack_channel",
+              "value": "#rfp-approvals",
+              "type": "string",
+              "id": "64d2b058-1022-4dad-b095-7b5b0b029ba0"
+            },
+            {
+              "name": "past_proposals_folder_id",
+              "value": "1CM0joSuXn-6bDc_alPn_BytMFLotmE9B",
+              "type": "string",
+              "id": "e51db961-585f-4c07-a34b-2cea765d272e"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2b7defd1-608e-43ff-a457-f16b7419cc40",
+      "name": "Set Client Params",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "filter": {
+          "folderId": {
+            "__rl": true,
+            "value": "={{ $('Set Client Params').first().json.past_proposals_folder_id }}",
+            "mode": "id"
+          }
+        },
+        "options": {}
+      },
+      "id": "c7c15744-f4d0-4f9a-b822-873d0a5cf65f",
+      "name": "List Past Proposals",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        704,
+        512
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "82JP1K8coZyAt7tB",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "0ef04072-411d-44b2-97f3-b6f7b3c566ec",
+      "name": "Split In Batches - Documents",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1136,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0PE2E9DJ",
+          "mode": "id"
+        },
+        "text": "=✅ *Client Onboarding & Capability Backfill Complete*\n*Client:* {{ $('Set Client Params').first().json.client_name }} (`{{ $('Set Client Params').first().json.client_id }}`)\n*Status:* Past proposals chunked, embedded via Gemini, and upserted to Pinecone.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "3af9ea85-086f-41bd-b179-2afe6676c488",
+      "name": "Notify Onboarding Complete",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        496
+      ],
+      "webhookId": "e8bbfe4b-ede7-4c4d-8793-5f6673a5d2a9",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO clients (id, name, slack_channel, created_at)\nVALUES ($1, $2, $3, NOW())\nON CONFLICT (id) DO UPDATE \nSET name = EXCLUDED.name, slack_channel = EXCLUDED.slack_channel\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.client_id, $json.client_name, $json.slack_channel] }}"
+        }
+      },
+      "id": "44a60841-dcd4-4561-a0f1-bc48bfa7f13c",
+      "name": "Insert Client Record",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        464,
+        512
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $json;\n\n// Google Docs node provides the parsed text directly in .content\nconst extractedText = item.content || item.text || '';\nconst fileName = $('Split In Batches - Documents').first().json.name || item.title || 'Past Proposal';\n\nreturn [{\n  json: {\n    text: extractedText.trim(),\n    file_name: fileName\n  }\n}];"
+      },
+      "id": "bd149912-143b-4b77-b9a5-f190c4695968",
+      "name": "Extract Document Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function chunkText(text, maxWords = 300, overlap = 50) {\n  if (!text) return [];\n  const words = text.split(/\\s+/);\n  const chunks = [];\n  const step = maxWords - overlap;\n  for (let i = 0; i < words.length; i += step) {\n    chunks.push(words.slice(i, i + maxWords).join(' '));\n    if (i + maxWords >= words.length) break;\n  }\n  return chunks;\n}\n\nconst chunks = chunkText($json.text);\nconst clientId = $('Set Client Params').first().json.client_id;\nconst docName = $json.file_name;\n\nif (chunks.length === 0) {\n  return [{ json: { client_id: clientId, doc_name: docName, chunk_index: 0, chunk_text: 'Empty or binary document' } }];\n}\n\nreturn chunks.map((c, idx) => ({\n  json: {\n    client_id: clientId,\n    doc_name: docName,\n    chunk_index: idx,\n    chunk_text: c\n  }\n}));"
+      },
+      "id": "3a88f4bc-48d5-4f3f-92f4-78c66a8f8fa1",
+      "name": "Chunk Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1808,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "AIzaSyDx4f4Jr4YkOvXnt8wqGuWz6gUCwypFNb0"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { content: { parts: [{ text: $json.chunk_text }] } } }}",
+        "options": {}
+      },
+      "id": "3bc032a5-bfb4-4ab4-be99-eaa5390cf467",
+      "name": "Create Embeddings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2048,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://rfp-knowledge-6ffmxok.svc.aped-4627-b74a.pinecone.io/vectors/upsert",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Api-Key",
+              "value": "pcsk_3u5uR8_DGWVSp2JprideU6R8zyK6PFyoBp83xbcUQNQCHzkSutijMZkGCCFj25PnH3C7Rc"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  vectors: [{\n    id: $('Chunk Text').item.json.doc_name.replace(/[^a-zA-Z0-9_-]/g, '_') + '-' + $('Chunk Text').item.json.chunk_index,\n    values: $json.embedding.values,\n    metadata: {\n      client_id: $('Chunk Text').item.json.client_id,\n      doc_name: $('Chunk Text').item.json.doc_name,\n      chunk_text: $('Chunk Text').item.json.chunk_text,\n      doc_type: 'capability_evidence'\n    }\n  }],\n  namespace: $('Set Client Params').first().json.client_id + '-capability-library'\n} }}",
+        "options": {}
+      },
+      "id": "ec909180-8d94-4854-b548-3351fc775974",
+      "name": "Upsert to Capability Library",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2368,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "={{ $json.id }}"
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        1328,
+        768
+      ],
+      "id": "3af58264-259a-4b38-852e-c55053281f4b",
+      "name": "Get a document",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "IRQylOwUGHK5MfMQ",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# TRIGGER",
+        "height": 208,
+        "width": 352,
+        "color": "#3D0A0A"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -240,
+        448
+      ],
+      "typeVersion": 1,
+      "id": "9de299d0-3f88-4b2b-8bad-27b57a9aa290",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "# LISTING THE PROPSAL",
+        "height": 272,
+        "width": 672,
+        "color": "#370623"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        176,
+        416
+      ],
+      "typeVersion": 1,
+      "id": "7919202d-6422-49a3-a031-4e69cdde5f0e",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "# ONBOARDING TO THE PROJECT",
+        "height": 640,
+        "width": 1584,
+        "color": "#2B0824"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        992,
+        384
+      ],
+      "typeVersion": 1,
+      "id": "f53dc2b4-7a14-47e9-bf02-41b880fb6352",
+      "name": "Sticky Note2"
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set Client Params",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Client Params": {
+      "main": [
+        [
+          {
+            "node": "Insert Client Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Past Proposals": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches - Documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split In Batches - Documents": {
+      "main": [
+        [
+          {
+            "node": "Notify Onboarding Complete",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get a document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Client Record": {
+      "main": [
+        [
+          {
+            "node": "List Past Proposals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Document Text": {
+      "main": [
+        [
+          {
+            "node": "Chunk Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chunk Text": {
+      "main": [
+        [
+          {
+            "node": "Create Embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Embeddings": {
+      "main": [
+        [
+          {
+            "node": "Upsert to Capability Library",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert to Capability Library": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches - Documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document": {
+      "main": [
+        [
+          {
+            "node": "Extract Document Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f9858edc060d4ef10e74815cdc4d84df2f3f450a335fa0c7add40cb11bdaaafc"
+  }
+}

@@ -1,0 +1,1552 @@
+{
+  "name": "1_RFP_Intake_and_Processing",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment (filename:pdf OR filename:docx) subject:(RFP OR \"Request for Proposal\" OR RFQ OR tender)"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "bc406593-3a3a-48c1-9222-4b12b5103450",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -4800,
+        -1712
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "0m3qPrsPPquI0IiG",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "value": "1IbySegBuN49OBaIgWHvcWqcTTUQKOihJ",
+          "mode": "list",
+          "cachedResultName": "PROJECT 2 RFP",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/1IbySegBuN49OBaIgWHvcWqcTTUQKOihJ"
+        },
+        "event": "fileCreated",
+        "options": {}
+      },
+      "id": "d3ca7ca9-7bee-40a7-949d-b97061a9f917",
+      "name": "Drive Trigger",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        -4976,
+        -1232
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "82JP1K8coZyAt7tB",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "rfp-intake",
+        "options": {}
+      },
+      "id": "55d3b8bc-bc52-4add-9287-3f17dfa00778",
+      "name": "Webhook Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -4976,
+        -1488
+      ],
+      "webhookId": "d32477a2-b0b5-4049-aa22-b1e04cf8822b"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\n\n// If you want to skip signature validation during local testing, keep this safe:\nif (item.json.headers && item.json.headers['x-signature']) {\n  const crypto = require('crypto');\n  const signature = item.json.headers['x-signature'];\n  const body = JSON.stringify(item.json.body);\n  const expected = crypto.createHmac('sha256', $env.WEBHOOK_SECRET || 'secret').update(body).digest('hex');\n  if (signature !== expected) {\n    throw new Error('Invalid webhook signature');\n  }\n}\n\n// Return BOTH json and binary\nreturn [{\n  json: item.json.body || item.json,\n  binary: item.binary\n}];"
+      },
+      "id": "08487bcc-61c1-4903-b5ed-cf4aba35e334",
+      "name": "Verify Webhook Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4784,
+        -1488
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "client_id",
+              "value": "=default_client",
+              "type": "string",
+              "id": "84404f26-a5a0-4f86-b1ca-0a922b66512f"
+            },
+            {
+              "name": "source",
+              "value": "gmail",
+              "type": "string",
+              "id": "1db915b5-f8e4-4aeb-9302-05005e2dc8c7"
+            },
+            {
+              "name": "source_ref",
+              "value": "=={{ $json.body?.webhookId || $json.webhookId || $json.source_ref || 'wh_' + $now.toMillis() }}",
+              "type": "string",
+              "id": "dbd668f4-3871-4c46-acec-8d14ab16a3ee"
+            },
+            {
+              "name": "file_name",
+              "value": "={{ $binary.attachment_0 ? $binary.attachment_0.fileName : ($binary[Object.keys($binary)[0]]?.fileName || 'rfp_document.pdf') }}",
+              "type": "string",
+              "id": "7d5e8ade-5732-4ddb-81dc-4edeaf55401b"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "3085c4f5-5bf3-41cf-96e3-e892a534884f",
+      "name": "Normalize Gmail Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -4608,
+        -1712
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO rfp_intake_log (client_id, source, source_ref, file_hash, status, created_at)\nVALUES ($1, $2, $3, $4, 'processing', NOW())\nON CONFLICT (client_id, file_hash) DO NOTHING\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.client_id || 'default_client', $json.source || 'webhook', $json.source_ref || ('ref_' + $now.toMillis()), $json.file_hash] }}"
+        }
+      },
+      "id": "8880b937-b9df-4830-a18b-5e0a0b1034d6",
+      "name": "Idempotency Check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -3920,
+        -1488
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "isEmpty"
+              },
+              "id": "2ce4ce94-305d-4da7-95f7-71463b1fb277"
+            },
+            {
+              "id": "ffe2e912-edd7-4c10-bc62-5011f02492c2",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5e1114b6-d8ab-49b1-8cda-71d86b512cd2",
+      "name": "IF Duplicate",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -3712,
+        -1488
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "5120a462-c1dc-4184-84ba-2790a6d1980a",
+      "name": "Stop - Duplicate",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -3504,
+        -1712
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function chunkText(text, maxTokens = 500, overlap = 80) {\n  if (!text) return [];\n  const words = text.split(/\\s+/);\n  const chunks = [];\n  const step = Math.max(1, maxTokens - overlap);\n  \n  for (let i = 0; i < words.length; i += step) {\n    chunks.push(words.slice(i, i + maxTokens).join(' '));\n    if (i + maxTokens >= words.length) break;\n  }\n  return chunks;\n}\n\n// Pull client_id & source_ref safely from the upstream Restore node\nconst metaNode = $('Restore Binary & Metadata').first().json;\nconst rawText = $input.first().json.text || '';\nconst chunks = chunkText(rawText);\n\nreturn chunks.map((chunk, idx) => ({\n  json: {\n    client_id: metaNode.client_id || 'default_client',\n    rfp_id: metaNode.rfp_id || metaNode.source_ref,\n    source_ref: metaNode.source_ref,\n    chunk_index: idx,\n    chunk_text: chunk,\n    full_text: rawText\n  }\n}));"
+      },
+      "id": "c5e80389-ac9d-4b78-a44a-f4949e57f75b",
+      "name": "Chunk Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2832,
+        -1472
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 20,
+        "options": {}
+      },
+      "id": "275c49a9-3617-4ea1-a9fa-28934ff91905",
+      "name": "Split In Batches - Embed",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -2640,
+        -1856
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"model\": \"models/embedding-001\",\n    \"content\": {\n      \"parts\": [\n        { \"text\": $json.chunk_text }\n      ]\n    }\n  }\n}}",
+        "options": {}
+      },
+      "id": "1657f365-4f40-410d-9463-38ee98d159bc",
+      "name": "Create Embeddings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2400,
+        -1856
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "xgH6i0uTQzGCfldL",
+          "name": "OpenAI account"
+        },
+        "googlePalmApi": {
+          "id": "XmP1jzdd2fjFxNFN",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://rfp-knowledge-6ffmxok.svc.aped-4627-b74a.pinecone.io/vectors/upsert",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Api-Key",
+              "value": "pcsk_3u5uR8_DGWVSp2JprideU6R8zyK6PFyoBp83xbcUQNQCHzkSutijMZkGCCFj25PnH3C7Rc"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"vectors\": [\n      {\n        \"id\": $('Split In Batches - Embed').first().json.rfp_id + '-' + $('Split In Batches - Embed').first().json.chunk_index,\n        \"values\": $json.embedding.values,\n        \"metadata\": {\n          \"client_id\": $('Split In Batches - Embed').first().json.client_id,\n          \"rfp_id\": $('Split In Batches - Embed').first().json.rfp_id,\n          \"chunk_text\": $('Split In Batches - Embed').first().json.chunk_text,\n          \"doc_type\": \"rfp\"\n        }\n      }\n    ]\n  }\n}}",
+        "options": {}
+      },
+      "id": "b00f374e-e301-4044-a606-64c07b6010f9",
+      "name": "Upsert to Pinecone",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2144,
+        -1856
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const required = ['project_title', 'issuing_org', 'scope_summary', 'evaluation_criteria'];\nlet parsed;\n\ntry {\n  // Pull from native AI output or fallback raw field\n  const raw = ($json.text || $json.output || '').replace(/```json|```/g, '').trim();\n  parsed = typeof raw === 'object' ? raw : JSON.parse(raw);\n} catch (e) {\n  return [{ json: { valid: false, reason: 'json_parse_error', raw: $json.text } }];\n}\n\nconst missing = required.filter(k => !(k in parsed) || parsed[k] === null || parsed[k] === '');\n\nif (missing.length) {\n  return [{ json: { valid: false, reason: 'missing_fields', missing, ...parsed } }];\n}\n\nreturn [{ json: { valid: true, ...parsed } }];"
+      },
+      "id": "f72d53b8-5315-4eaf-a611-a3254f58401d",
+      "name": "Validate Extraction",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2288,
+        -1472
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "8daf2b73-03c8-4bdc-aeb8-382ede9e9443",
+      "name": "IF Valid Extraction",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -2112,
+        -1472
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "7f2a5173-ef75-43f9-9652-d4f4fae79c08",
+      "name": "IF Valid Fallback",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -608,
+        -800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE rfps SET status = 'needs_manual_review' WHERE source_ref = $1;",
+        "options": {
+          "queryReplacement": "={{ $('Compute File Hash').first().json.source_ref }}"
+        }
+      },
+      "id": "625b0e99-ab21-4f46-8baf-73a2657548db",
+      "name": "Mark Needs Manual Review",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -336,
+        -784
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0PE2E9DJ",
+          "mode": "id"
+        },
+        "text": "=⚠️ *RFP Extraction Failed (Manual Review Required)*\n\n*Source Ref:* {{ $('Restore Binary & Metadata').first().json.source_ref }}\n*File Name:* {{ $('Restore Binary & Metadata').first().json.file_name }}\n*Source:* {{ $('Restore Binary & Metadata').first().json.source }}\n*Client ID:* {{ $('Restore Binary & Metadata').first().json.client_id }}\n\nBoth primary extraction (Gemini) and fallback extraction failed to produce a valid schema. Please inspect the document manually.",
+        "otherOptions": {}
+      },
+      "id": "2bdfe1da-d2e2-46d3-9113-dd8f8c2cae92",
+      "name": "Notify Ops - Extraction Failed",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        -80,
+        -784
+      ],
+      "webhookId": "9c8e485c-e9d2-4b13-b142-4c86d8944b86",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO rfps (\n  client_id, \n  source, \n  source_ref, \n  file_hash, \n  project_title, \n  issuing_org, \n  submission_deadline, \n  estimated_budget, \n  scope_summary, \n  eligibility_requirements, \n  evaluation_criteria, \n  required_certifications, \n  submission_method, \n  contact_email, \n  raw_text_s3_key, \n  status, \n  created_at\n) VALUES (\n  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'extracted', NOW()\n)\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Restore Binary & Metadata').first().json.client_id || 'default_client',\n  $('Restore Binary & Metadata').first().json.source || 'gmail',\n  $('Restore Binary & Metadata').first().json.source_ref,\n  $('Crypto').first().json.file_hash || null,\n  $json.project_title,\n  $json.issuing_org,\n  $json.submission_deadline || null,\n  $json.estimated_budget || null,\n  $json.scope_summary,\n  JSON.stringify($json.eligibility_requirements || []),\n  JSON.stringify($json.evaluation_criteria || []),\n  JSON.stringify($json.required_certifications || []),\n  $json.submission_method || null,\n  $json.contact_email || null,\n  null\n] }}"
+        }
+      },
+      "id": "a2db3e93-8365-4c2d-a2a9-f6d9ce539b67",
+      "name": "Insert RFP Record",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -1632,
+        -1840
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://rfp-knowledge-6ffmxok.svc.aped-4627-b74a.pinecone.io/query",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Api-Key",
+              "value": "=pcsk_3u5uR8_DGWVSp2JprideU6R8zyK6PFyoBp83xbcUQNQCHzkSutijMZkGCCFj25PnH3C7Rc"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"topK\": 5,\n    \"includeMetadata\": true,\n    \"vector\": $json.embedding.values\n  }\n}}",
+        "options": {}
+      },
+      "id": "9fc9faa4-96e7-4ad9-9483-289067d9ca37",
+      "name": "Query Capability Library",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1136,
+        -1840
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE rfps\nSET \n  go_score = {{ $json.go_score }},\n  go_rationale = '{{ $json.go_rationale.replace(/'/g, \"''\") }}',\n  risk_flags = '{{ JSON.stringify($json.risk_flags).replace(/'/g, \"''\") }}'::jsonb,\n  status = 'scored',\n  updated_at = NOW()\nWHERE id = {{ $json.rfp_id }}\nRETURNING id, project_title, go_score, go_rationale, risk_flags, status;",
+        "options": {
+          "queryReplacement": "={{ $json.go_score }}, {{ $json.go_rationale }}, {{ JSON.stringify($json.risk_flags) }}, {{ $json.rfp_id }}"
+        }
+      },
+      "id": "d603890c-32e9-4c4d-a2fa-ed127966ae33",
+      "name": "Update RFP Score",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -304,
+        -1840
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.go_score }}",
+              "rightValue": 60,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "0c5efa6d-3037-4a51-a85e-726795393855",
+      "name": "IF Score Threshold",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        96,
+        -1840
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0PE2E9DJ",
+          "mode": "id"
+        },
+        "text": "=🚀 *New Low-Fit RFP Detected!*\n\n*Project:* {{ $json.project_title }}\n*Score:* {{ $json.go_score }}/100\n*Rationale:* {{ $json.go_rationale }}\n*Risk Flags:* \n• {{ $json.risk_flags.join('\\n• ') }}\n\n*Action:* Review proposal drafting status in Postgres (RFP ID: {{ $json.id }}).",
+        "otherOptions": {}
+      },
+      "id": "3532d1c3-ed87-4054-b33e-ac7a12cfc69c",
+      "name": "Notify Low Fit",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        400,
+        -1728
+      ],
+      "webhookId": "dc7772e5-cce2-441e-9e66-d708e8970133",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE rfps SET status = 'archived_low_fit' WHERE id = $1;",
+        "options": {}
+      },
+      "id": "14c3450e-0e19-4dfd-9530-5d5ccb528a6d",
+      "name": "Archive Low Fit",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        608,
+        -1728
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0PE2E9DJ",
+          "mode": "id"
+        },
+        "text": "=🚀 *New High-Fit RFP Detected!*\n\n*Project:* {{ $json.project_title }}\n*Score:* {{ $json.go_score }}/100\n*Rationale:* {{ $json.go_rationale }}\n*Risk Flags:* \n• {{ $json.risk_flags.join('\\n• ') }}\n\n*Action:* Review proposal drafting status in Postgres (RFP ID: {{ $json.id }}).",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "9901a5aa-7e36-4dde-8c67-680a10d0ff9b",
+      "name": "Send Approval Request",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        400,
+        -1968
+      ],
+      "webhookId": "5b326202-fdeb-4f9f-a450-a91e6b1aaba6",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "binaryData": true,
+        "binaryPropertyName": "attachment_0",
+        "dataPropertyName": "file_hash"
+      },
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        -4112,
+        -1488
+      ],
+      "id": "f8278d10-10e7-4012-be18-894fdc17f376",
+      "name": "Crypto"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "attachment_0",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -3264,
+        -1472
+      ],
+      "id": "b2b4e0b6-4ad7-4d84-8cc1-e923db80394e",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Dynamically find whichever normalize node actually ran\nlet sourceNode;\n\ntry {\n  sourceNode = $('Normalize Gmail Input').first();\n} catch (e) {}\n\nif (!sourceNode) {\n  try {\n    sourceNode = $('Normalize Drive Input').first();\n  } catch (e) {}\n}\n\nif (!sourceNode) {\n  try {\n    sourceNode = $('Normalize webhook Input').first();\n  } catch (e) {}\n}\n\nif (!sourceNode) {\n  throw new Error('No normalized input data found from any trigger.');\n}\n\nreturn [{\n  json: {\n    ...$input.first().json,\n    client_id: sourceNode.json.client_id,\n    source: sourceNode.json.source,\n    source_ref: sourceNode.json.source_ref,\n    file_name: sourceNode.json.file_name,\n    rfp_id: $input.first().json.id || sourceNode.json.source_ref\n  },\n  binary: sourceNode.binary\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3456,
+        -1472
+      ],
+      "id": "f8e3d169-f447-41a7-ac3b-ed4d43d5c75e",
+      "name": "Restore Binary & Metadata"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Extract fields matching this schema from the RFP text below. Return valid JSON only.\n\n{\n  \"submission_deadline\": \"ISO8601 or null\",\n  \"project_title\": \"string\",\n  \"issuing_org\": \"string\",\n  \"estimated_budget\": \"string or null\",\n  \"scope_summary\": \"string max 400 chars\",\n  \"eligibility_requirements\": [\"string\"],\n  \"evaluation_criteria\": [{\"criterion\": \"string\", \"weight_pct\": \"number or null\"}],\n  \"required_certifications\": [\"string\"],\n  \"submission_method\": \"string\",\n  \"contact_email\": \"string or null\"\n}\n\nRFP TEXT:\n{{ $json.full_text }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -2608,
+        -1472
+      ],
+      "id": "17ce5118-090f-4cb5-82fa-31c9bba49e8e",
+      "name": "Extract RFP Fields (Gemini)"
+    },
+    {
+      "parameters": {
+        "jsCode": "const required = ['project_title', 'issuing_org', 'scope_summary', 'evaluation_criteria'];\nlet parsed;\n\ntry {\n  // Pull from native AI output or fallback raw field\n  const raw = ($json.text || $json.output || '').replace(/```json|```/g, '').trim();\n  parsed = typeof raw === 'object' ? raw : JSON.parse(raw);\n} catch (e) {\n  return [{ json: { valid: false, reason: 'json_parse_error', raw: $json.text } }];\n}\n\nconst missing = required.filter(k => !(k in parsed) || parsed[k] === null || parsed[k] === '');\n\nif (missing.length) {\n  return [{ json: { valid: false, reason: 'missing_fields', missing, ...parsed } }];\n}\n\nreturn [{ json: { valid: true, ...parsed } }];"
+      },
+      "id": "bb542fa9-04cc-4c8e-abe7-4641e03afa4b",
+      "name": "Validate Extraction1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1104,
+        -1168
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Extract fields matching this schema from the RFP text below. Return valid JSON only.\n\n{\n  \"submission_deadline\": \"ISO8601 or null\",\n  \"project_title\": \"string\",\n  \"issuing_org\": \"string\",\n  \"estimated_budget\": \"string or null\",\n  \"scope_summary\": \"string max 400 chars\",\n  \"eligibility_requirements\": [\"string\"],\n  \"evaluation_criteria\": [{\"criterion\": \"string\", \"weight_pct\": \"number or null\"}],\n  \"required_certifications\": [\"string\"],\n  \"submission_method\": \"string\",\n  \"contact_email\": \"string or null\"\n}\n\nRFP TEXT:\n{{ $json.full_text }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -1408,
+        -1168
+      ],
+      "id": "8860bc06-aa71-4658-8034-c6ed5d90e7ad",
+      "name": "Fallback Extraction gemini"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"content\": {\n      \"parts\": [\n        { \"text\": $('Validate Extraction').first().json.scope_summary }\n      ]\n    }\n  }\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -1392,
+        -1840
+      ],
+      "id": "704d7341-9f31-47df-b6ef-5d8f8d5e06e0",
+      "name": "Embed Scope for Search",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "XmP1jzdd2fjFxNFN",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a bid/no-bid advisor. Score fit from 0 to 100 based on past-win evidence retrieved from the vector database and the RFP eligibility requirements.\n\nRFP SCOPE:\n{{ $('Validate Extraction').first().json.scope_summary }}\n\nELIGIBILITY REQUIREMENTS:\n{{ JSON.stringify($('Validate Extraction').first().json.eligibility_requirements) }}\n\nRETRIEVED PINECONE EVIDENCE:\n{{ JSON.stringify($json.matches) }}\n\nReturn ONLY valid JSON matching this schema:\n{\n  \"go_score\": 85,\n  \"go_rationale\": \"Clear alignment with municipal cloud migration requirements and past work.\",\n  \"risk_flags\": [\"Requires Texas entity registration\"]\n}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -896,
+        -1840
+      ],
+      "id": "c523254f-c996-4d30-af8d-d81e52184b20",
+      "name": "Go No-Go Scoring (Gemini)"
+    },
+    {
+      "parameters": {
+        "jsCode": "let parsed;\ntry {\n  const raw = ($json.text || $json.output || '').replace(/```json|```/g, '').trim();\n  parsed = typeof raw === 'object' ? raw : JSON.parse(raw);\n} catch (e) {\n  parsed = {\n    go_score: 50,\n    go_rationale: \"Automated scoring fallback\",\n    risk_flags: [\"parse_error\"]\n  };\n}\n\nreturn [{\n  json: {\n    rfp_id: $('Insert RFP Record').first().json.id,\n    project_title: $('Validate Extraction').first().json.project_title,\n    go_score: parsed.go_score,\n    go_rationale: parsed.go_rationale,\n    risk_flags: parsed.risk_flags || []\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -528,
+        -1840
+      ],
+      "id": "696278a1-d10e-4da3-a5ec-19b6ea3ad9b7",
+      "name": "Parse Score"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "client_id",
+              "value": "=default_client",
+              "type": "string",
+              "id": "84404f26-a5a0-4f86-b1ca-0a922b66512f"
+            },
+            {
+              "name": "source",
+              "value": "=drive",
+              "type": "string",
+              "id": "1db915b5-f8e4-4aeb-9302-05005e2dc8c7"
+            },
+            {
+              "name": "source_ref",
+              "value": "=={{ $json.body?.webhookId || $json.webhookId || $json.source_ref || 'wh_' + $now.toMillis() }}",
+              "type": "string",
+              "id": "dbd668f4-3871-4c46-acec-8d14ab16a3ee"
+            },
+            {
+              "name": "file_name",
+              "value": "={{ $binary.attachment_0 ? $binary.attachment_0.fileName : ($binary[Object.keys($binary)[0]]?.fileName || 'rfp_document.pdf') }}",
+              "type": "string",
+              "id": "7d5e8ade-5732-4ddb-81dc-4edeaf55401b"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "e80623bd-e384-4b46-a76a-c86e2c018eb6",
+      "name": "Normalize Drive Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -4592,
+        -1232
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "client_id",
+              "value": "=default_client",
+              "type": "string",
+              "id": "84404f26-a5a0-4f86-b1ca-0a922b66512f"
+            },
+            {
+              "name": "source",
+              "value": "=webhook",
+              "type": "string",
+              "id": "1db915b5-f8e4-4aeb-9302-05005e2dc8c7"
+            },
+            {
+              "name": "source_ref",
+              "value": "={{ $json.body?.webhookId || $json.webhookId || $json.source_ref || 'wh_' + $now.toMillis() }}",
+              "type": "string",
+              "id": "dbd668f4-3871-4c46-acec-8d14ab16a3ee"
+            },
+            {
+              "name": "file_name",
+              "value": "={{ $binary.attachment_0?.fileName || $json.file_name || 'webhook_upload.pdf' }}",
+              "type": "string",
+              "id": "7d5e8ade-5732-4ddb-81dc-4edeaf55401b"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "19a48bb5-dc7d-47b4-9464-1c3d5eade3fe",
+      "name": "Normalize webhook Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -4592,
+        -1488
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "options": {
+          "binaryPropertyName": "attachment_0"
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -4784,
+        -1232
+      ],
+      "id": "a9416170-434f-40d1-99d2-5bc1f5715d36",
+      "name": "Download Drive File",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "82JP1K8coZyAt7tB",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "=attachment_0",
+        "name": "={{ $json.file_name }}",
+        "driveId": {
+          "__rl": true,
+          "value": "My Drive",
+          "mode": "list",
+          "cachedResultName": "My Drive",
+          "cachedResultUrl": "https://drive.google.com/drive/my-drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "1CM0joSuXn-6bDc_alPn_BytMFLotmE9B",
+          "mode": "list",
+          "cachedResultName": "RFP PROJECT USER DATA",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/1CM0joSuXn-6bDc_alPn_BytMFLotmE9B"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -3264,
+        -1728
+      ],
+      "id": "9cb25c90-8271-4137-8ac9-bb1cb4db2eb2",
+      "name": "Save to Processed RFPs Folder",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "82JP1K8coZyAt7tB",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# Triggers for the  workflow",
+        "height": 784,
+        "width": 704,
+        "color": "#22070D"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -5072,
+        -1776
+      ],
+      "typeVersion": 1,
+      "id": "01c8b4e7-523c-4610-967a-bae13459a800",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "# CROSS VALIDATION OF THE SHARED FILE \n\n# STORING IT IN  A DRIVE\n",
+        "height": 592,
+        "width": 1136,
+        "color": "#170619"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -4176,
+        -1760
+      ],
+      "typeVersion": 1,
+      "id": "d74a9dc4-4e47-4c02-adc4-5b3375fa3dd6",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "# RAG SYSTEM   RETRIVAL WITH PIENCONE",
+        "height": 336,
+        "width": 832,
+        "color": "#06031C"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -2752,
+        -1984
+      ],
+      "typeVersion": 1,
+      "id": "9423b276-4267-48c4-ac3f-95575fcfbd38",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite-preview",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        -2608,
+        -1280
+      ],
+      "id": "046e8614-82a4-43d9-a4f6-102d39979305",
+      "name": "BRAIN",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "XmP1jzdd2fjFxNFN",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite-preview",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        -896,
+        -1648
+      ],
+      "id": "d50803f5-e7c0-4db8-bbce-439d0bf436b4",
+      "name": "AGENT BRAIN",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "XmP1jzdd2fjFxNFN",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# SCORING FOR TENDER DETAILS",
+        "height": 432,
+        "width": 944,
+        "color": "#031C17"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -2896,
+        -1568
+      ],
+      "typeVersion": 1,
+      "id": "202d0574-c47b-4c64-9376-56b3fbd91af6",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "# VALIDATION FAILED OR NOT",
+        "height": 304,
+        "width": 832,
+        "color": "#112405"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -688,
+        -896
+      ],
+      "typeVersion": 1,
+      "id": "63c23e89-95e1-4141-b39f-12d9bdae765b",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "content": "# CHECKING THE FALLBACK EXTRACTION\n",
+        "height": 400,
+        "width": 480
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1456,
+        -1248
+      ],
+      "typeVersion": 1,
+      "id": "8e03417f-f84a-4ff0-b4ef-3c8378e1ac54",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite-preview",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        -1408,
+        -992
+      ],
+      "id": "4973b12e-1730-4ed6-a143-4678c19843af",
+      "name": "EXTRACTION AGENT BRAIN",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "XmP1jzdd2fjFxNFN",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# PINECONE SCORE FOR THE RFP ",
+        "height": 432,
+        "width": 1616,
+        "color": "#262008"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1712,
+        -1936
+      ],
+      "typeVersion": 1,
+      "id": "2ea25fb4-aeb6-4d1a-bc2c-624027f9f237",
+      "name": "Sticky Note6"
+    },
+    {
+      "parameters": {
+        "content": "# SLACK MESSAGE\n\n# SCORE THRESHOLD",
+        "height": 480,
+        "width": 752
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        48,
+        -2016
+      ],
+      "typeVersion": 1,
+      "id": "f8dcbfc5-60f4-4857-91ab-0b70ffbd8540",
+      "name": "Sticky Note7"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Gmail Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Drive Trigger": {
+      "main": [
+        [
+          {
+            "node": "Download Drive File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Intake": {
+      "main": [
+        [
+          {
+            "node": "Verify Webhook Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Webhook Signature": {
+      "main": [
+        [
+          {
+            "node": "Normalize webhook Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Gmail Input": {
+      "main": [
+        [
+          {
+            "node": "Crypto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Idempotency Check": {
+      "main": [
+        [
+          {
+            "node": "IF Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Duplicate": {
+      "main": [
+        [
+          {
+            "node": "Stop - Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Restore Binary & Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chunk Text": {
+      "main": [
+        [
+          {
+            "node": "Extract RFP Fields (Gemini)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Split In Batches - Embed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split In Batches - Embed": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Create Embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Embeddings": {
+      "main": [
+        [
+          {
+            "node": "Upsert to Pinecone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert to Pinecone": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches - Embed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Extraction": {
+      "main": [
+        [
+          {
+            "node": "IF Valid Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid Extraction": {
+      "main": [
+        [
+          {
+            "node": "Insert RFP Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fallback Extraction gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid Fallback": {
+      "main": [
+        [
+          {
+            "node": "Insert RFP Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Needs Manual Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Needs Manual Review": {
+      "main": [
+        [
+          {
+            "node": "Notify Ops - Extraction Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert RFP Record": {
+      "main": [
+        [
+          {
+            "node": "Embed Scope for Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Capability Library": {
+      "main": [
+        [
+          {
+            "node": "Go No-Go Scoring (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update RFP Score": {
+      "main": [
+        [
+          {
+            "node": "IF Score Threshold",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Score Threshold": {
+      "main": [
+        [
+          {
+            "node": "Send Approval Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify Low Fit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Low Fit": {
+      "main": [
+        [
+          {
+            "node": "Archive Low Fit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crypto": {
+      "main": [
+        [
+          {
+            "node": "Idempotency Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Binary & Metadata": {
+      "main": [
+        [
+          {
+            "node": "Save to Processed RFPs Folder",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Chunk Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract RFP Fields (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Validate Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fallback Extraction gemini": {
+      "main": [
+        [
+          {
+            "node": "Validate Extraction1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Extraction1": {
+      "main": [
+        [
+          {
+            "node": "IF Valid Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Scope for Search": {
+      "main": [
+        [
+          {
+            "node": "Query Capability Library",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Go No-Go Scoring (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Parse Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Score": {
+      "main": [
+        [
+          {
+            "node": "Update RFP Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Drive Input": {
+      "main": [
+        [
+          {
+            "node": "Crypto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize webhook Input": {
+      "main": [
+        [
+          {
+            "node": "Crypto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Drive File": {
+      "main": [
+        [
+          {
+            "node": "Normalize Drive Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BRAIN": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract RFP Fields (Gemini)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AGENT BRAIN": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Go No-Go Scoring (Gemini)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "EXTRACTION AGENT BRAIN": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Fallback Extraction gemini",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "267c1d7d-2ea0-43c6-82df-64a564345c91",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f9858edc060d4ef10e74815cdc4d84df2f3f450a335fa0c7add40cb11bdaaafc"
+  },
+  "nodeGroups": [],
+  "id": "pZINXC9TpfqkEu4m",
+  "tags": []
+}

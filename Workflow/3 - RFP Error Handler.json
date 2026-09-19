@@ -1,0 +1,290 @@
+{
+  "name": "3 - RFP Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "24a1e6c4-13df-46e2-92fe-33f7843a9d4a",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        576,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $json;\nconst criticalNodes = ['Extract Document Text', 'Insert RFP Record', 'Idempotency Check', 'Create HubSpot Deal', 'Draft Proposal Outline (Gemini)', 'Generate Proposal Outline'];\nconst failedNode = (err.execution && err.execution.error && err.execution.error.node && err.execution.error.node.name) || (err.node && err.node.name) || 'unknown';\nconst severity = criticalNodes.indexOf(failedNode) !== -1 ? 'critical' : 'warning';\n\nreturn [{\n  json: {\n    client_id: (err.workflow && err.workflow.client_id) || 'default_client',\n    failed_node: failedNode,\n    error_detail: JSON.stringify({\n      message: (err.execution && err.execution.error && err.execution.error.message) || (err.error && err.error.message) || 'Unknown error',\n      stack: (err.execution && err.execution.error && err.execution.error.stack) || (err.error && err.error.stack) || null\n    }),\n    severity: severity,\n    workflow_name: (err.workflow && err.workflow.name) || 'RFP Workflow'\n  }\n}];"
+      },
+      "id": "b953814c-05b4-4389-8049-43e4905a42dc",
+      "name": "Build Error Detail",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "CREATE TABLE IF NOT EXISTS dead_letter_queue (\n  id SERIAL PRIMARY KEY,\n  client_id VARCHAR(255),\n  failed_node VARCHAR(255),\n  error_detail JSONB,\n  severity VARCHAR(50),\n  workflow_name VARCHAR(255),\n  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()\n);",
+        "options": {
+          "queryReplacement": "={{ [$json.client_id, $json.failed_node, $json.error_detail, $json.severity, $json.workflow_name] }}"
+        }
+      },
+      "id": "09c04be3-1d33-474e-9b28-a71a5bba381e",
+      "name": "Insert Dead Letter Queue",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1136,
+        1200
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "da96df6d-8aba-4241-a851-d5953ebb9ac0",
+              "leftValue": "={{ $('Build Error Detail').first().json.severity }}",
+              "rightValue": "critical",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "22c626f1-73bc-454b-8d22-9153f694a35c",
+      "name": "IF Critical Severity",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1424,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0PE2E9DJ",
+          "mode": "id"
+        },
+        "text": "=🚨 *CRITICAL RFP FAILURE*\n*Workflow:* {{ $('Build Error Detail').first().json.workflow_name }}\n*Failed Node:* `{{ $('Build Error Detail').first().json.failed_node }}`\n*Severity:* {{ $('Build Error Detail').first().json.severity }}\n*Error:*\n```{{ $('Build Error Detail').first().json.error_detail }}```",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "e2feaeea-2318-47ea-af09-c44e8fa5c5a8",
+      "name": "Alert Ops Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1664,
+        1104
+      ],
+      "webhookId": "1d41caf5-ca08-44eb-bb76-a7c76dbd552f",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://events.pagerduty.com/v2/enqueue",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \n  routing_key: \"u+Yfk2SSJTdwzuWsUsYQ\", \n  event_action: \"trigger\", \n  payload: { \n    summary: $('Build Error Detail').first().json.workflow_name + ' failed at ' + $('Build Error Detail').first().json.failed_node, \n    severity: \"critical\", \n    source: \"n8n-rfp-engine\" \n  } \n} }}",
+        "options": {}
+      },
+      "id": "f483c3b7-57a2-43ea-b310-4c46bd2acc2a",
+      "name": "PagerDuty Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1936,
+        1104
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "C0C0PE2E9DJ"
+        },
+        "text": "==⚠️ *RFP Warning*\n*Workflow:* {{ $('Build Error Detail').first().json.workflow_name }}\n*Failed Node:* `{{ $('Build Error Detail').first().json.failed_node }}`\n*Detail:* {{ $('Build Error Detail').first().json.error_detail }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "4933758d-3d82-4278-829f-1ea6c24f1aff",
+      "name": "Log Warning Only",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1664,
+        1344
+      ],
+      "webhookId": "d6c1f6e5-c4d1-467d-bd0e-eaa1b5ce83f9",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# TRIGGER",
+        "height": 256,
+        "width": 256,
+        "color": "#340415"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        496,
+        1120
+      ],
+      "typeVersion": 1,
+      "id": "6efb0bc3-d058-41f9-8875-25b94b719c63",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "# BUILDING ERROR AND DETAILING",
+        "height": 272,
+        "width": 448,
+        "color": "#2C071F"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        848,
+        1104
+      ],
+      "typeVersion": 1,
+      "id": "4a23838b-2916-4c23-91ad-e0868002cbed",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "# CREATING ALRET ON SLACK",
+        "height": 560,
+        "width": 768,
+        "color": "#372F06"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1376,
+        1008
+      ],
+      "typeVersion": 1,
+      "id": "21ee155c-6293-46bb-930e-17ada29e8e1a",
+      "name": "Sticky Note2"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Error Detail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Detail": {
+      "main": [
+        [
+          {
+            "node": "Insert Dead Letter Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Dead Letter Queue": {
+      "main": [
+        [
+          {
+            "node": "IF Critical Severity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Critical Severity": {
+      "main": [
+        [
+          {
+            "node": "Alert Ops Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Warning Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Ops Slack": {
+      "main": [
+        [
+          {
+            "node": "PagerDuty Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "0a0b3fbd-7281-4234-bb09-24720847b7f3",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f9858edc060d4ef10e74815cdc4d84df2f3f450a335fa0c7add40cb11bdaaafc"
+  },
+  "nodeGroups": [],
+  "id": "CJcLdeZljQGpEuE6",
+  "tags": []
+}

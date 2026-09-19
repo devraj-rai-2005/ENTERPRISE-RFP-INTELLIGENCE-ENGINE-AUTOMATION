@@ -1,0 +1,758 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "slack-actions",
+        "options": {}
+      },
+      "id": "04b0f640-0cb1-4207-8168-66b47c2d2ac1",
+      "name": "Webhook - Slack Actions",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -14416,
+        -3664
+      ],
+      "webhookId": "93171ef4-939d-44a7-a933-fd61d13c0583"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: $input.first().json.body || $input.first().json }];"
+      },
+      "id": "ac248ad7-92a2-45f7-9283-ee92ae8c03cf",
+      "name": "Verify Slack Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -14032,
+        -3664
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = JSON.parse($json.payload);\nconst action = payload.actions[0];\nreturn [{ json: { rfp_id: action.value, action_id: action.action_id, approved_by: payload.user.username } }];"
+      },
+      "id": "bd5d8192-465e-4e28-a4ef-13483f82bcfc",
+      "name": "Parse Slack Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -13808,
+        -3664
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.action_id }}",
+              "rightValue": "approve_rfp",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "3b72da29-0cda-4977-8444-054778443fb6",
+      "name": "IF Approve or Reject",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -13376,
+        -3664
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE rfps \nSET status = 'approved', approved_by = $1, approved_at = now() \nWHERE id = $2 \nRETURNING id, client_id, project_title, scope_summary, submission_deadline, estimated_budget, evaluation_criteria;",
+        "options": {
+          "queryReplacement": "=={{ [ $json.approved_by, $json.rfp_id ] }}"
+        }
+      },
+      "id": "e145328d-a9fc-4bbd-9b31-816fde8d0445",
+      "name": "Update Status Approved",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -13104,
+        -3680
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "appToken",
+        "resource": "deal",
+        "stage": "appointmentscheduled",
+        "additionalFields": {
+          "amount": "={{ $json.estimated_budget.replace(/[^0-9.]/g, '') }}",
+          "closeDate": "={{ $json.submission_deadline }}",
+          "dealName": "={{ $json.project_title }}"
+        }
+      },
+      "id": "a6b468c6-8075-400d-a934-4d6a06f4b0ca",
+      "name": "Create HubSpot Deal",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2,
+      "position": [
+        -12896,
+        -3680
+      ],
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "rbxsFCFrd6CdiATv",
+          "name": "HubSpot Service Key account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rfp = $('Update Status Approved').first().json;\nconst hubspotDeal = $input.first().json;\n\nconst base = [\n  'Executive Summary',\n  'Technical Approach',\n  'Past Performance',\n  'Pricing',\n  'Compliance Matrix'\n];\n\nlet criteriaTasks = [];\nif (Array.isArray(rfp.evaluation_criteria)) {\n  criteriaTasks = rfp.evaluation_criteria.map(c => 'Response: ' + (c.criterion || c));\n}\n\nconst sections = base.concat(criteriaTasks);\n\nreturn sections.map(s => ({\n  json: {\n    title: s,\n    due_date: rfp.submission_deadline,\n    rfp_id: rfp.id,\n    project_title: rfp.project_title,\n    hubspot_deal_id: hubspotDeal.dealId || hubspotDeal.id\n  }\n}));"
+      },
+      "id": "de474c2c-bd1a-4ad5-8dbd-08c6859b065a",
+      "name": "Build Task List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -12368,
+        -4064
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 5,
+        "options": {}
+      },
+      "id": "b9e12821-7f1a-47a8-ba62-5f7cc90280c9",
+      "name": "Split In Batches - Tasks",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -12144,
+        -4064
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://rfp-knowledge-6ffmxok.svc.aped-4627-b74a.pinecone.io/query",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Api-Key",
+              "value": "=pcsk_3u5uR8_DGWVSp2JprideU6R8zyK6PFyoBp83xbcUQNQCHzkSutijMZkGCCFj25PnH3C7Rc"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"namespace\": $('Update Status Approved').first().json.client_id + \"-capability-library\",\n    \"topK\": 8,\n    \"includeMetadata\": true,\n    \"vector\": $json.embedding.values\n  }\n}}",
+        "options": {}
+      },
+      "id": "7751b64a-ae59-4308-ad34-4705b6a9510a",
+      "name": "Query Capability Library for Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -12176,
+        -3504
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "={{ $('Create a document').first().json.id }}",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $json.candidates[0].content.parts[0].text }}"
+            }
+          ]
+        }
+      },
+      "id": "1a1ce724-98f1-4435-86e2-9d66c3030621",
+      "name": "Insert Draft Content",
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        -11440,
+        -3504
+      ],
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "IRQylOwUGHK5MfMQ",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE rfps \nSET \n  hubspot_deal_id = $1, \n  draft_doc_url = $2, \n  status = 'in_progress' \nWHERE id = $3 \nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Create HubSpot Deal').first().json.dealId || $('Create HubSpot Deal').first().json.id,\n  'https://docs.google.com/document/d/' + $('Insert Draft Content').first().json.documentId + '/edit',\n  $('Update Status Approved').first().json.id\n] }}"
+        }
+      },
+      "id": "ef7e734e-033c-4a79-9030-487c240bd71e",
+      "name": "Update RFP Final",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -11136,
+        -3504
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0PE2E9DJ",
+          "mode": "id"
+        },
+        "text": "=RFP approved and set up: {{ $json.project_title }}. CRM deal, ClickUp project, and draft outline are ready. Deadline: {{ $json.submission_deadline }}.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "08ced849-03f4-42be-9d64-f1f83d6e7884",
+      "name": "Notify Team Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        -10928,
+        -3504
+      ],
+      "webhookId": "93be8b5f-5e6d-44c0-b238-b923a57cf8e2",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "=devrajraios7@gmail.com",
+        "subject": "=Proposal Kickoff: {{ $('Update Status Approved').first().json.project_title }} [Approved]",
+        "message": "=<p>Hi Team,</p>\n<p>The RFP for <strong>{{ $('Update Status Approved').first().json.project_title }}</strong> has been approved and moved to <strong>in_progress</strong>.</p>\n\n<h3>Key Project Details:</h3>\n<ul>\n  <li><strong>Issuing Organization:</strong> {{ $('Update Status Approved').first().json.issuing_org }}</li>\n  <li><strong>Estimated Budget:</strong> {{ $('Update Status Approved').first().json.estimated_budget }}</li>\n  <li><strong>Submission Deadline:</strong> {{ $('Update Status Approved').first().json.submission_deadline }}</li>\n  <li><strong>HubSpot Deal ID:</strong> {{ $('Update RFP Final').first().json.hubspot_deal_id }}</li>\n</ul>\n\n<p><a href=\"{{ $('Update RFP Final').first().json.draft_doc_url }}\" style=\"background-color: #0066cc; color: #ffffff; padding: 10px 18px; text-decoration: none; border-radius: 4px; display: inline-block;\">Open Draft Proposal in Google Docs</a></p>\n\n<p>Evaluation criteria task breakdowns have been added to ClickUp.</p>",
+        "options": {}
+      },
+      "id": "c1f5f79e-2753-456f-aba4-88fa42875294",
+      "name": "Email Bid Manager",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -10720,
+        -3504
+      ],
+      "webhookId": "ee357800-27ba-463b-836b-e9aa5fa92f8c",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "0m3qPrsPPquI0IiG",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE rfps SET status = 'rejected', approved_by = $1, approved_at = now() WHERE id = $2 RETURNING *;",
+        "options": {}
+      },
+      "id": "feb4c41c-5d45-4429-aa17-a8e93a13ccc3",
+      "name": "Update Status Rejected",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -13056,
+        -3232
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "RRDzghHzEEmQFzAj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C0PE2E9DJ",
+          "mode": "id"
+        },
+        "text": "=RFP rejected: {{ $json.project_title }}, by {{ $json.approved_by }}.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "ec3e9299-97b9-4000-9409-7de4696518b4",
+      "name": "Notify Rejection",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        -12864,
+        -3232
+      ],
+      "webhookId": "0435a33a-7e2f-4ed2-8017-e5a10e1273a8",
+      "credentials": {
+        "slackApi": {
+          "id": "R65MpqHr4geEeydQ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "team": "1300400000001946",
+        "space": "1300400000010408",
+        "folderless": true,
+        "list": "1300400000013388",
+        "name": "={{ $json.title }}",
+        "additionalFields": {
+          "dueDate": "={{ new Date($json.due_date).getTime() }}"
+        }
+      },
+      "id": "ef234975-2b7f-4bba-a2a4-ac517031a386",
+      "name": "Create ClickUp Task1",
+      "type": "n8n-nodes-base.clickUp",
+      "typeVersion": 1,
+      "position": [
+        -11840,
+        -4048
+      ],
+      "credentials": {
+        "clickUpApi": {
+          "id": "qVX3UfiJ1OubAPGh",
+          "name": "ClickUp account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=AIzaSyDx4f4Jr4YkOvXnt8wqGuWz6gUCwypFNb0",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"model\": \"models/gemini-embedding-001\",\n    \"content\": {\n      \"parts\": [\n        {\n          \"text\": $('Update Status Approved').first().json.scope_summary\n        }\n      ]\n    }\n  }\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -12416,
+        -3504
+      ],
+      "id": "4c4b7bc4-6dd8-4aa6-b846-f84dabff682b",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "folderId": "1CM0joSuXn-6bDc_alPn_BytMFLotmE9B",
+        "title": "=Draft Proposal — {{ $('Update Status Approved').first().json.project_title }}"
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        -11920,
+        -3504
+      ],
+      "id": "36991d7b-9d71-470b-8f53-cea0fee16c88",
+      "name": "Create a document",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "IRQylOwUGHK5MfMQ",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite-preview:generateContent?key=AIzaSyDx4f4Jr4YkOvXnt8wqGuWz6gUCwypFNb0",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"systemInstruction\": {\n      \"parts\": [\n        {\n          \"text\": \"You are a senior proposal director. Draft a comprehensive, professional RFP response outline in clean Markdown. Structure the proposal with clear headers and numbered sections matching the evaluation criteria and technical scope. Incorporate capability evidence where provided; where evidence is empty, provide clear structured draft sections with placeholders for the technical team.\"\n        }\n      ]\n    },\n    \"contents\": [\n      {\n        \"role\": \"user\",\n        \"parts\": [\n          {\n            \"text\": \"RFP Title: \" + $('Update Status Approved').first().json.project_title + \n                   \"\\nEstimated Budget: \" + $('Update Status Approved').first().json.estimated_budget + \n                   \"\\nSubmission Deadline: \" + $('Update Status Approved').first().json.submission_deadline + \n                   \"\\nScope Summary: \" + $('Update Status Approved').first().json.scope_summary + \n                   \"\\nEvaluation Criteria: \" + JSON.stringify($('Update Status Approved').first().json.evaluation_criteria) + \n                   \"\\nCapability Evidence / Past Matches: \" + JSON.stringify($('Query Capability Library for Draft').first().json.matches || [])\n          }\n        ]\n      }\n    ],\n    \"generationConfig\": {\n      \"temperature\": 0.3,\n      \"maxOutputTokens\": 4096\n    }\n  }\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -11696,
+        -3504
+      ],
+      "id": "495c10f6-394e-479b-8fd3-63fb9556c032",
+      "name": "Generate Proposal Outline"
+    },
+    {
+      "parameters": {
+        "content": "# TRIGGER",
+        "height": 224,
+        "width": 304,
+        "color": "#360C0C"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -14512,
+        -3712
+      ],
+      "typeVersion": 1,
+      "id": "58be7a38-9a4f-476f-9d72-8c417ec203d4",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "#  VERIFYING THE ACTION\n",
+        "height": 288,
+        "width": 480,
+        "color": "#13051F"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -14128,
+        -3760
+      ],
+      "typeVersion": 1,
+      "id": "f7a77b72-ac47-43b2-a260-51ce0817ab6f",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "# REQUEST APPROVAL AND VALIDATION DETAILS",
+        "height": 304,
+        "width": 848,
+        "color": "#2C0C1D"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -13488,
+        -3776
+      ],
+      "typeVersion": 1,
+      "id": "fa19e6de-b440-4583-a2fa-775499c198d5",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "# TASK ASSIGNING",
+        "height": 336,
+        "width": 784,
+        "color": "#220123"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -12432,
+        -4176
+      ],
+      "typeVersion": 1,
+      "id": "31c308e5-edfa-45cf-a214-ea4c821cbefd",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "# REQUEST APPROVAL FAIL",
+        "height": 256,
+        "width": 464,
+        "color": "#0F0330"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -13136,
+        -3312
+      ],
+      "typeVersion": 1,
+      "id": "4818b67c-3ed5-4ba4-9db8-076d78841549",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "content": "# CREATING A DRAFT DOCS",
+        "height": 288,
+        "width": 1200,
+        "color": "#071D31"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -12496,
+        -3600
+      ],
+      "typeVersion": 1,
+      "id": "f390bdab-67ef-4f65-9dfb-8a15c41de7cc",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "content": "# NOTICFICATION TO SLACK AND GMAIL",
+        "height": 288,
+        "width": 688,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -11200,
+        -3600
+      ],
+      "typeVersion": 1,
+      "id": "70d347d3-2eec-4fe6-8d15-6277bba6083b",
+      "name": "Sticky Note6"
+    }
+  ],
+  "connections": {
+    "Webhook - Slack Actions": {
+      "main": [
+        [
+          {
+            "node": "Verify Slack Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Slack Signature": {
+      "main": [
+        [
+          {
+            "node": "Parse Slack Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Slack Action": {
+      "main": [
+        [
+          {
+            "node": "IF Approve or Reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Approve or Reject": {
+      "main": [
+        [
+          {
+            "node": "Update Status Approved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Status Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Status Approved": {
+      "main": [
+        [
+          {
+            "node": "Create HubSpot Deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create HubSpot Deal": {
+      "main": [
+        [
+          {
+            "node": "Build Task List",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Task List": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches - Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split In Batches - Tasks": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Create ClickUp Task1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Capability Library for Draft": {
+      "main": [
+        [
+          {
+            "node": "Create a document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Draft Content": {
+      "main": [
+        [
+          {
+            "node": "Update RFP Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update RFP Final": {
+      "main": [
+        [
+          {
+            "node": "Notify Team Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Team Slack": {
+      "main": [
+        [
+          {
+            "node": "Email Bid Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Bid Manager": {
+      "main": [
+        []
+      ]
+    },
+    "Update Status Rejected": {
+      "main": [
+        [
+          {
+            "node": "Notify Rejection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create ClickUp Task1": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches - Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Query Capability Library for Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a document": {
+      "main": [
+        [
+          {
+            "node": "Generate Proposal Outline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Proposal Outline": {
+      "main": [
+        [
+          {
+            "node": "Insert Draft Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f9858edc060d4ef10e74815cdc4d84df2f3f450a335fa0c7add40cb11bdaaafc"
+  }
+}
